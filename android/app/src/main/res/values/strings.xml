@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">Total spent</string>
+    <string name="widget_description">Shows your total spending and lets you add an expense quickly.</string>
+    <string name="widget_add_description">Add expense</string>
+</resources>
