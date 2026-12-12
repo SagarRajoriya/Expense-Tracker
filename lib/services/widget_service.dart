@@ -3,6 +3,33 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// An action the app was launched with: the widget "+" button, or an
+/// "Add this expense?" SMS notification (which also carries an amount).
+class LaunchAction {
+  const LaunchAction(this.action, {this.amount});
+
+  final String action;
+  final double? amount;
+
+  /// Parses the payload sent by `MainActivity.kt` ({action, amount}).
+  static LaunchAction? fromArguments(Object? arguments) {
+    if (arguments is String) return LaunchAction(arguments);
+    if (arguments is Map) {
+      final action = arguments['action'];
+      if (action is! String) return null;
+      final raw = arguments['amount'];
+      double? amount;
+      if (raw is num) {
+        amount = raw.toDouble();
+      } else if (raw is String) {
+        amount = double.tryParse(raw);
+      }
+      return LaunchAction(action, amount: amount);
+    }
+    return null;
+  }
+}
+
 /// Bridges Flutter and the native Android home screen widget.
 ///
 /// Native side: `MainActivity.kt` (channel handler) and
@@ -17,6 +44,9 @@ class WidgetService {
 
   /// Action sent by the widget's "+" button.
   static const String actionAddExpense = 'add_expense';
+
+  /// Action sent by the "Add this expense?" SMS notification.
+  static const String actionAddFromSms = 'add_expense_from_sms';
 
   bool get _supported => !kIsWeb && Platform.isAndroid;
 
@@ -38,12 +68,13 @@ class WidgetService {
     }
   }
 
-  /// Returns (and clears) the action that launched the app from the widget,
-  /// or null if the app was opened normally.
-  Future<String?> consumeInitialAction() async {
+  /// Returns (and clears) the action that launched the app from the widget
+  /// or a notification, or null if the app was opened normally.
+  Future<LaunchAction?> consumeInitialAction() async {
     if (!_supported) return null;
     try {
-      return await _channel.invokeMethod<String>('getInitialAction');
+      final raw = await _channel.invokeMethod<Object?>('getInitialAction');
+      return LaunchAction.fromArguments(raw);
     } on PlatformException {
       return null;
     } on MissingPluginException {
@@ -51,14 +82,15 @@ class WidgetService {
     }
   }
 
-  /// Registers a callback for widget actions that arrive while the app is
-  /// already running (e.g. the widget "+" button tapped in the background).
-  void setActionHandler(void Function(String action) onAction) {
+  /// Registers a callback for actions that arrive while the app is already
+  /// running (e.g. the widget "+" button or an SMS notification tapped while
+  /// the app is in the background).
+  void setActionHandler(void Function(LaunchAction action) onAction) {
     if (!_supported) return;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onWidgetAction') {
-        final action = call.arguments as String?;
-        if (action != null) onAction(action);
+        final launch = LaunchAction.fromArguments(call.arguments);
+        if (launch != null) onAction(launch);
       }
       return null;
     });

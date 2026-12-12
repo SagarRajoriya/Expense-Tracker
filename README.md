@@ -109,6 +109,31 @@ Expected sheet layout (first row = headers):
 - **Amount:** a number greater than 0 (text such as `₹1,200.00` also works).
 - Rows with a missing title, invalid amount or invalid date are skipped and listed in the preview.
 
+## Detect expenses from SMS (Android)
+
+Turn it on in **Settings** (gear icon, top right) > **Detect expenses from SMS**. Android will ask for
+SMS and notification permission.
+
+- When a bank, UPI or card **debit** SMS arrives, you get an **"Add this expense?"** notification.
+- Tap it: the Add Expense screen opens with **only the amount filled in** (taken from the SMS).
+  You choose the title, category, payment method and notes; the date defaults to today.
+- It works even when the app is closed. Only the amount is read; the SMS is not stored or uploaded.
+- Ignored: OTPs, credits and refunds, failed or upcoming payments, promotions, and messages from
+  plain phone numbers (bank alerts come from names like `AX-HDFCBK`).
+
+**If the SMS permission is blocked** (common on Android 13-15 for apps installed from an APK):
+open the app's **App info**, tap the **⋮** menu, choose **Allow restricted settings**, then go to
+**Permissions > SMS > Allow** and switch the setting on again.
+
+**Testing without a real SMS**
+- In Settings, tap **Send a test notification** (appears once the feature is on).
+- On the emulator, send a fake SMS from a name sender:
+  `adb emu sms send HDFCBK "Rs.250.00 debited from A/c XX1234 on 11-12-26. UPI Ref 123456. Avl Bal Rs 4500.00"`
+  (or use Android Studio > Emulator **Extended controls > Phone > SMS**; the sender must contain letters).
+
+Note: Google Play only allows SMS permissions for default-SMS apps and a short list of exceptions, so this
+feature is intended for sideloaded / personal builds.
+
 ## Project structure
 
 ```
@@ -122,11 +147,16 @@ lib/
   services/widget_service.dart  MethodChannel bridge to the Android widget
   services/excel_service.dart   Build / parse .xlsx files (excel package)
   services/file_service.dart    Native save / open file dialogs (MethodChannel)
+  services/sms_service.dart     SMS detection on/off + permissions (MethodChannel)
+  screens/settings_screen.dart  Settings (SMS detection switch)
   utils/                       Theme and formatters
 android/app/src/main/
   kotlin/com/example/expense_tracker/
     MainActivity.kt            Flutter activity, MethodChannels (widget + file dialogs)
     ExpenseWidgetProvider.kt   Android App Widget (AppWidgetProvider)
+    SmsReceiver.kt             Incoming SMS -> notification
+    SmsParser.kt               Finds the amount in debit alert SMS
+    SmsExpenseNotifier.kt      "Add this expense?" notification
   res/layout/expense_widget.xml     Widget layout
   res/xml/expense_widget_info.xml   Widget metadata
   AndroidManifest.xml          Widget receiver registration

@@ -59,26 +59,36 @@ class _ExpenseTrackerAppState extends State<ExpenseTrackerApp> {
     });
   }
 
-  void _handleWidgetAction(String action) {
-    if (action != WidgetService.actionAddExpense || _addFormOpen) {
-      return;
-    }
-
+  void _handleWidgetAction(LaunchAction launch) {
     final navigator = _navigatorKey.currentState;
 
     if (navigator == null) return;
 
-    _addFormOpen = true;
+    if (launch.action == WidgetService.actionAddExpense) {
+      // Widget "+" button.
+      if (_addFormOpen) return;
+      _addFormOpen = true;
 
-    navigator
-        .push(
-      MaterialPageRoute<void>(
-        builder: (_) => const ExpenseFormScreen(),
-      ),
-    )
-        .whenComplete(() {
-      _addFormOpen = false;
-    });
+      navigator
+          .push(
+        MaterialPageRoute<void>(
+          builder: (_) => const ExpenseFormScreen(),
+        ),
+      )
+          .whenComplete(() {
+        _addFormOpen = false;
+      });
+    } else if (launch.action == WidgetService.actionAddFromSms) {
+      // "Add this expense?" SMS notification: only the amount is known.
+      final amount = launch.amount;
+      if (amount == null || amount <= 0) return;
+
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ExpenseFormScreen(prefilledAmount: amount),
+        ),
+      );
+    }
   }
 
   @override

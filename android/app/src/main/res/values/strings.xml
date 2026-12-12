@@ -3,4 +3,8 @@
     <string name="widget_title">Total spent</string>
     <string name="widget_description">Shows your total spending and lets you add an expense quickly.</string>
     <string name="widget_add_description">Add expense</string>
+    <string name="sms_channel_name">Expense suggestions</string>
+    <string name="sms_channel_description">Asks if you want to add an expense when a bank or payment SMS arrives.</string>
+    <string name="sms_notification_title">Add this expense?</string>
+    <string name="sms_notification_text">%1$s was spent. Tap to add the details.</string>
 </resources>

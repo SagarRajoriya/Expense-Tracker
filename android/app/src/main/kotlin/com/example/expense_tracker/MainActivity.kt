@@ -1,24 +1,37 @@
 package com.example.expense_tracker
 
+import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Hosts the Flutter UI and exposes two MethodChannels:
+ * Hosts the Flutter UI and exposes three MethodChannels:
  *  - [CHANNEL]: push the latest total to the home screen widget and tell
  *    Flutter when the app was opened from the widget's "+" button.
  *  - [FILES_CHANNEL]: open the system "save file" / "open file" dialogs
  *    (Storage Access Framework) used for Excel export and import. No storage
  *    permission is required.
+ *  - [SMS_CHANNEL]: switch "Detect expenses from SMS" on/off, request the
+ *    SMS + notification permissions and report their status.
  */
 class MainActivity : FlutterActivity() {
 
     private var channel: MethodChannel? = null
-    private var pendingAction: String? = null
+    // Set when the app is launched from the widget or an SMS notification.
+    // Holds {"action": String, "amount": String?}.
+    private var pendingLaunch: Map<String, Any?>? = null
+
+    private var pendingPermissionResult: MethodChannel.Result? = null
 
     // State for an in-flight save/pick dialog.
     private var pendingFileResult: MethodChannel.Result? = null
@@ -26,12 +39,24 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Only treat the launch intent as a widget action on a fresh launch,
-        // not when the activity is recreated (rotation, theme change, ...).
+        // Only treat the launch intent as an action on a fresh launch, not
+        // when the activity is recreated (rotation, theme change, ...).
+        val launch = extractLaunch(intent)
         if (savedInstanceState == null) {
-            pendingAction = intent?.getStringExtra(ExpenseWidgetProvider.EXTRA_ACTION)
+            pendingLaunch = launch
         }
-        intent?.removeExtra(ExpenseWidgetProvider.EXTRA_ACTION)
+    }
+
+    /** Reads (and removes) the widget / SMS-notification action from [intent]. */
+    private fun extractLaunch(intent: Intent?): Map<String, Any?>? {
+        if (intent == null) return null
+        val action = intent.getStringExtra(ExpenseWidgetProvider.EXTRA_ACTION) ?: return null
+        val launch = HashMap<String, Any?>()
+        launch["action"] = action
+        intent.getStringExtra(SmsExpenseNotifier.EXTRA_AMOUNT)?.let { launch["amount"] = it }
+        intent.removeExtra(ExpenseWidgetProvider.EXTRA_ACTION)
+        intent.removeExtra(SmsExpenseNotifier.EXTRA_AMOUNT)
+        return launch
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -52,14 +77,39 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "getInitialAction" -> {
-                    val action = pendingAction
-                    pendingAction = null
-                    result.success(action)
+                    val launch = pendingLaunch
+                    pendingLaunch = null
+                    result.success(launch)
                 }
                 else -> result.notImplemented()
             }
         }
         channel = methodChannel
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SMS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getStatus" -> result.success(smsStatus())
+                    "enable" -> enableSmsDetection(result)
+                    "disable" -> {
+                        SmsSettings.setEnabled(applicationContext, false)
+                        result.success(smsStatus())
+                    }
+                    "sendTestNotification" -> {
+                        SmsExpenseNotifier.show(applicationContext, 250.0)
+                        result.success(null)
+                    }
+                    "openAppSettings" -> {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(settingsIntent)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FILES_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -75,6 +125,72 @@ class MainActivity : FlutterActivity() {
                 }
             }
     }
+
+    // ------------------------------------------------------------ SMS setup
+
+    private fun hasPermission(permission: String): Boolean =
+        Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun notificationsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < 24) return true
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return manager.areNotificationsEnabled()
+    }
+
+    private fun smsStatus(): Map<String, Any> {
+        val smsGranted = hasPermission(Manifest.permission.RECEIVE_SMS)
+        val notificationsGranted = notificationsAllowed()
+        return mapOf(
+            "enabled" to (SmsSettings.isEnabled(applicationContext) && smsGranted && notificationsGranted),
+            "smsGranted" to smsGranted,
+            "notificationsGranted" to notificationsGranted
+        )
+    }
+
+    private fun enableSmsDetection(result: MethodChannel.Result) {
+        if (pendingPermissionResult != null) {
+            result.error("BUSY", "A permission request is already in progress", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < 23) {
+            finishEnable(result)
+            return
+        }
+        val needed = ArrayList<String>()
+        if (!hasPermission(Manifest.permission.RECEIVE_SMS)) {
+            needed.add(Manifest.permission.RECEIVE_SMS)
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isEmpty()) {
+            finishEnable(result)
+            return
+        }
+        pendingPermissionResult = result
+        requestPermissions(needed.toTypedArray(), REQUEST_SMS_PERMISSIONS)
+    }
+
+    private fun finishEnable(result: MethodChannel.Result) {
+        val allGranted = hasPermission(Manifest.permission.RECEIVE_SMS) && notificationsAllowed()
+        SmsSettings.setEnabled(applicationContext, allGranted)
+        result.success(smsStatus())
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_SMS_PERMISSIONS) return
+        val result = pendingPermissionResult ?: return
+        pendingPermissionResult = null
+        finishEnable(result)
+    }
+
+    // -------------------------------------------------------- file dialogs
 
     private fun startSaveFile(
         bytes: ByteArray?,
@@ -171,16 +287,18 @@ class MainActivity : FlutterActivity() {
     // App is already running (singleTop) and the widget is tapped.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val action = intent.getStringExtra(ExpenseWidgetProvider.EXTRA_ACTION)
-        if (action != null) {
-            intent.removeExtra(ExpenseWidgetProvider.EXTRA_ACTION)
-            channel?.invokeMethod("onWidgetAction", action)
+        val launch = extractLaunch(intent)
+        if (launch != null) {
+            channel?.invokeMethod("onWidgetAction", launch)
         }
     }
 
     companion object {
         const val CHANNEL = "com.example.expense_tracker/widget"
         const val FILES_CHANNEL = "com.example.expense_tracker/files"
+        const val SMS_CHANNEL = "com.example.expense_tracker/sms"
+
+        private const val REQUEST_SMS_PERMISSIONS = 7303
 
         private const val REQUEST_SAVE_FILE = 7301
         private const val REQUEST_PICK_FILE = 7302

@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Detect debit SMS and suggest adding them as expenses. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Needed on Android 13+ to show the "Add this expense?" notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="Expense Tracker"
         android:name="${applicationName}"
@@ -33,6 +39,16 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/expense_widget_info" />
+        </receiver>
+
+        <!-- Incoming SMS -> "Add this expense?" notification. Only the system may send this broadcast. -->
+        <receiver
+            android:name=".SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
         </receiver>
 
         <meta-data

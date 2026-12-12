@@ -13,6 +13,7 @@ import '../widgets/expense_tile.dart';
 import '../widgets/import_preview_dialog.dart';
 import '../widgets/total_card.dart';
 import 'expense_form_screen.dart';
+import 'settings_screen.dart';
 
 enum _HomeMenuAction { exportExcel, importExcel }
 
@@ -159,6 +160,15 @@ class HomeScreen extends StatelessWidget {
                 title: const Text('Expense Tracker'),
                 backgroundColor: Theme.of(context).scaffoldBackgroundColor,
                 actions: [
+                  IconButton(
+                    tooltip: 'Settings',
+                    icon: const Icon(Icons.settings_rounded),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    ),
+                  ),
                   PopupMenuButton<_HomeMenuAction>(
                     tooltip: 'Excel import / export',
                     icon: const Icon(Icons.table_chart_rounded),

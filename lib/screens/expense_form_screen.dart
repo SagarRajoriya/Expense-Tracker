@@ -10,10 +10,15 @@ import '../utils/formatters.dart';
 
 /// Form used for both adding a new expense and editing an existing one.
 /// Pass [expense] to edit; leave null to add.
+///
+/// Pass [prefilledAmount] when opened from an SMS notification: only the
+/// amount is filled in and the user must choose everything else (title,
+/// category, payment method), so category and payment start unselected.
 class ExpenseFormScreen extends StatefulWidget {
-  const ExpenseFormScreen({super.key, this.expense});
+  const ExpenseFormScreen({super.key, this.expense, this.prefilledAmount});
 
   final Expense? expense;
+  final double? prefilledAmount;
 
   @override
   State<ExpenseFormScreen> createState() => _ExpenseFormScreenState();
@@ -25,12 +30,16 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   late final TextEditingController _amountController;
   late final TextEditingController _notesController;
 
-  late ExpenseCategory _category;
-  late PaymentMethod _paymentMethod;
+  ExpenseCategory? _category;
+  PaymentMethod? _paymentMethod;
   late DateTime _date;
   bool _saving = false;
+  bool _showSelectionErrors = false;
 
   bool get _isEditing => widget.expense != null;
+
+  /// True when opened from an SMS notification (amount known, rest asked).
+  bool get _fromSms => !_isEditing && widget.prefilledAmount != null;
 
   @override
   void initState() {
@@ -39,11 +48,15 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     final now = DateTime.now();
     _titleController = TextEditingController(text: e?.title ?? '');
     _amountController = TextEditingController(
-      text: e == null ? '' : _formatAmountForEditing(e.amount),
+      text: e != null
+          ? _formatAmountForEditing(e.amount)
+          : (widget.prefilledAmount != null
+              ? _formatAmountForEditing(widget.prefilledAmount!)
+              : ''),
     );
     _notesController = TextEditingController(text: e?.notes ?? '');
-    _category = e?.category ?? ExpenseCategory.food;
-    _paymentMethod = e?.paymentMethod ?? PaymentMethod.cash;
+    _category = e?.category ?? (_fromSms ? null : ExpenseCategory.food);
+    _paymentMethod = e?.paymentMethod ?? (_fromSms ? null : PaymentMethod.cash);
     _date = e?.date ?? DateTime(now.year, now.month, now.day);
   }
 
@@ -78,7 +91,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final formOk = _formKey.currentState?.validate() ?? false;
+    final category = _category;
+    final paymentMethod = _paymentMethod;
+    final selectionsOk = category != null && paymentMethod != null;
+    if (!selectionsOk) setState(() => _showSelectionErrors = true);
+    if (!formOk || category == null || paymentMethod == null) return;
 
     final provider = context.read<ExpenseProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -88,9 +106,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       id: widget.expense?.id,
       title: _titleController.text.trim(),
       amount: double.parse(_amountController.text.trim()),
-      category: _category,
+      category: category,
       date: _date,
-      paymentMethod: _paymentMethod,
+      paymentMethod: paymentMethod,
       notes: _notesController.text.trim(),
     );
 
@@ -134,8 +152,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
             children: [
+              if (_fromSms) ...[
+                _SmsBanner(amount: widget.prefilledAmount!),
+                const SizedBox(height: 16),
+              ],
               TextFormField(
                 controller: _titleController,
+                autofocus: _fromSms,
                 textCapitalization: TextCapitalization.sentences,
                 textInputAction: TextInputAction.next,
                 maxLength: 60,
@@ -197,6 +220,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     ),
                 ],
               ),
+              if (_showSelectionErrors && _category == null)
+                const _SelectionError('Please choose a category'),
               const SizedBox(height: 24),
               Text('Date', style: textTheme.titleSmall),
               const SizedBox(height: 8),
@@ -231,6 +256,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     ),
                 ],
               ),
+              if (_showSelectionErrors && _paymentMethod == null)
+                const _SelectionError('Please choose a payment method'),
               const SizedBox(height: 24),
               TextFormField(
                 controller: _notesController,
@@ -260,6 +287,59 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Explains that the amount came from an SMS.
+class _SmsBanner extends StatelessWidget {
+  const _SmsBanner({required this.amount});
+
+  final double amount;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.sms_rounded, color: scheme.onPrimaryContainer),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              '${Formatters.currency(amount)} was taken from your SMS. '
+              'Add the details below.',
+              style: TextStyle(color: scheme.onPrimaryContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Red helper text shown under a chip group that still needs a choice.
+class _SelectionError extends StatelessWidget {
+  const _SelectionError(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, left: 4),
+      child: Text(
+        message,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.error,
+          fontSize: 12,
         ),
       ),
     );
